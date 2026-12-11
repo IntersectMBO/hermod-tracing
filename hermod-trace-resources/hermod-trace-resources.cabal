@@ -11,8 +11,8 @@ description:            Provides a single IO action, 'readResourceStats', that s
                         only on other platforms.
 category:               Trace
 copyright:              2021-2023 Input Output Global Inc (IOG), 2023-2026 Intersect.
-author:                 Juergen Nicklisch-Franken
-maintainer:             operations@iohk.io
+author:                 Juergen Nicklisch
+maintainer:             juergen@icangroup.co.uk
 license:                Apache-2.0
 license-files:          LICENSE
                         NOTICE
