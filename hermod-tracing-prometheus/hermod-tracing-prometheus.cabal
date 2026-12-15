@@ -12,7 +12,7 @@ category:               System,
                         Metrics,
 copyright:              2020-2023 Input Output Global Inc (IOG), 2023-2026 Intersect.
 author:                 Juergen Nicklisch, Michael Karg
-maintainer:             operations@iohk.io
+maintainer:             juergen@icangroup.co.uk
 license:                Apache-2.0
 license-files:          LICENSE
                         NOTICE
