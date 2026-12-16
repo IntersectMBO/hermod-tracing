@@ -152,6 +152,24 @@ unitTests = testGroup "hermod-tracing-core-unit-tests"
     , testCase "testSpanErrorMessageByDetail" $ do
         ok <- testSpanErrorMessageByDetail
         assertBool "testSpanErrorMessageByDetail" ok
+    , testCase "testSpanContext" $ do
+        ok <- testSpanContext
+        assertBool "testSpanContext" ok
+    , testCase "testSpanChildInOtherThread" $ do
+        ok <- testSpanChildInOtherThread
+        assertBool "testSpanChildInOtherThread" ok
+    , testCase "testSpanCurrentSpan" $ do
+        ok <- testSpanCurrentSpan
+        assertBool "testSpanCurrentSpan" ok
+    , testCase "testSpanIds" $ do
+        ok <- testSpanIds
+        assertBool "testSpanIds" ok
+    , testCase "testSpanRepresentation" $ do
+        ok <- testSpanRepresentation
+        assertBool "testSpanRepresentation" ok
+    , testCase "testSpanThroughHermodTracer" $ do
+        ok <- testSpanThroughHermodTracer
+        assertBool "testSpanThroughHermodTracer" ok
     ]
 
 localTests :: TestTree

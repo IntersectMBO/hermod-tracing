@@ -1,5 +1,11 @@
 # Revision history for hermod-tracing-core
 
+## NEXT
+
+* `Hermod.Tracing` re-exports `Hermod.Tracing.Span` from `hermod-tracing-api`:
+  begin/end span tracing with nesting (`withSpan`, `rootSpans`, `SpanTrace`,
+  …). The names are the same entities as in `Hermod.Tracing.API`.
+
 ## 1.1.0 -- October 2026
 
 A major bump because `Hermod.Tracing` exports less (first bullet). No

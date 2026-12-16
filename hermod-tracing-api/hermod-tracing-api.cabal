@@ -81,6 +81,7 @@ library internal
                       , network
                       , serialise
                       , text
+                      , time
                       , unliftio
                       , unliftio-core
 

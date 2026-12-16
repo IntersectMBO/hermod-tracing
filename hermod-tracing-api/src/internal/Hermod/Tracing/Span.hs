@@ -2,33 +2,74 @@
 {-# LANGUAGE OverloadedStrings   #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 
--- | Begin\/end span tracing for @hermod-tracing@.
+-- | Begin\/end span tracing for @hermod-tracing@, with nesting.
 --
 -- Each 'withSpan' emits a 'SpanBegin' and exactly one matching end
 -- event. The 'Maybe SpanError' field on the end says how the span
 -- ended: with success ('Nothing'), or an exception ('Just').
 --
--- The pairing holds where the events are emitted. Asynchronous
--- exceptions are masked around both emissions and enabled only while
--- the action runs, as in 'Control.Exception.bracket'; an exception that
--- ends the action is rethrown unchanged after the end event. One gap
--- remains: an emission that blocks (a backend applying back-pressure)
--- can still be interrupted, and an end event interrupted there is lost.
+-- === Nesting
+--
+-- Spans form trees. Where a span attaches is decided by the 'SpanTracer'
+-- it is opened on: on 'rootSpans' every span is a root, and 'withSpan'
+-- hands its action a 'SpanTracer' on which every span is a child of the
+-- one just opened.
+--
+-- > sync :: SpanTracer IO -> IO ()
+-- > sync spans =
+-- >   withSpan spans "sync" $ \inSync -> do
+-- >     blocks <- withSpan_ inSync "fetch" fetchBlocks
+-- >     withSpan_ inSync "apply" (applyBlocks blocks)
+-- >
+-- > main :: IO ()
+-- > main = do
+-- >   tr <- mkHermodTracer stdoutBackend forwardBackend Nothing ["Node"]
+-- >   ...
+-- >   sync (rootSpans tr)
+--
+-- The context travels with the 'SpanTracer' value and with nothing else:
+-- there is no span that is current for a thread. So a span opened in a
+-- forked thread is a child of whatever 'SpanTracer' was passed to that
+-- thread, and a child that keeps running there can end after its parent
+-- has. Consumers have to accept the parent's end event before the
+-- child's.
+--
+-- Every event carries the span's whole 'SpanContext', the end event
+-- included, so a tree can be rebuilt from end events alone.
+--
+-- === Guarantees
+--
+-- The pairing of begin and end holds where the events are emitted.
+-- Asynchronous exceptions are masked around both emissions and enabled
+-- only while the action runs, as in 'Control.Exception.bracket'; an
+-- exception that ends the action is rethrown unchanged after the end
+-- event. One gap remains: an emission that blocks (a backend applying
+-- back-pressure) can still be interrupted, and an end event interrupted
+-- there is lost.
 --
 -- Downstream, begin and end are separate namespaces: a severity filter,
 -- a frequency limiter or a backend selection can drop one without the
--- other. The end event repeats the span's name for that reason.
+-- other.
 module Hermod.Tracing.Span
-  ( SpanId (..)
+  ( -- * Running an action in a span
+    withSpan
+  , withSpan_
+  , withSpanNF
+  , withSpanNF_
+    -- * Where a span attaches
+  , SpanTracer
+  , rootSpans
+  , currentSpan
+    -- * Events
   , SpanTrace (..)
+  , SpanContext (..)
+  , SpanId (..)
   , SpanError (..)
-  , withSpan
-  , withSpanLazy
   ) where
 
 import           Hermod.Tracing.Trace (traceWith)
 import           Hermod.Tracing.Types
-import           Hermod.Tracing.Types.ShowT (showT)
+import           Hermod.Tracing.Types.ShowT (showTHex)
 
 import           Control.DeepSeq (NFData, force)
 -- 'throwIO' has to be the one from base. UnliftIO's wraps an asynchronous
@@ -39,16 +80,50 @@ import           Control.Exception (AsyncException (..), Exception, SomeAsyncExc
                    throwIO, try)
 import           Control.Monad (void)
 import           Data.Aeson (Object, ToJSON (toJSON), Value (String), object, (.=))
+import           Data.Bits (complement, rotateL, shiftL, shiftR, xor, (.&.), (.|.))
+import           Data.IORef (IORef, atomicModifyIORef', newIORef)
 import           Data.Text (Text, pack)
+import qualified Data.Text as Text
+import qualified Data.Text.Lazy as TL (toStrict)
+import qualified Data.Text.Lazy.Builder as TB (toLazyText)
+import qualified Data.Text.Lazy.Builder.RealFloat as TB (FPFormat (Fixed), formatRealFloat)
+import           Data.Time.Clock.System (SystemTime (..), getSystemTime)
 import           Data.Typeable (cast, typeOf)
-import           Data.Unique (hashUnique, newUnique)
 import           Data.Word (Word64)
 import           GHC.Clock (getMonotonicTimeNSec)
+import           System.IO.Unsafe (unsafePerformIO)
 import           UnliftIO (MonadUnliftIO, withRunInIO)
 
--- | Process-unique span correlation id.
+-- | Identifies a span. Unique within a process, and on one host also
+--   across restarts of it: the high 24 bits are drawn once per process,
+--   the low 40 bits count its spans. Two hosts can produce the same id,
+--   so a consumer that merges hosts keys on the host as well.
 newtype SpanId = SpanId { unSpanId :: Word64 }
   deriving (Eq, Ord, Show)
+
+-- | Sixteen hexadecimal digits, the form of an OpenTelemetry span id. A
+--   string and not a number: a 64-bit number does not survive consumers
+--   that read JSON numbers as doubles.
+instance ToJSON SpanId where
+  toJSON :: SpanId -> Value
+  toJSON = String . spanIdHex
+
+spanIdHex :: SpanId -> Text
+spanIdHex = Text.justifyRight 16 '0' . showTHex . unSpanId
+
+-- | A span's place in its tree.
+data SpanContext = SpanContext
+  { scSpanId   :: !SpanId
+    -- ^ The span itself.
+  , scParentId :: !(Maybe SpanId)
+    -- ^ The span it was opened in; 'Nothing' for a root.
+  , scTraceId  :: !SpanId
+    -- ^ The root of its tree, shared by every span of the tree. A
+    --   root's own id.
+  , scDepth    :: !Int
+    -- ^ The number of its ancestors; 0 for a root.
+  }
+  deriving (Eq, Show)
 
 -- | Why a span did not complete normally. @seException@ is @show . typeOf@
 --   of the exception, prefixed with @"async:"@ for async exceptions; an
@@ -64,37 +139,72 @@ data SpanError = SpanError
 
 instance ToJSON SpanError where
   toJSON :: SpanError -> Value
-  toJSON (SpanError except message) = object 
+  toJSON (SpanError except message) = object
     [ "exception" .= except
     , "message"   .= message ]
 
--- | A span event. Every 'SpanBegin' pairs with exactly one end event.
+-- | A span event. Every 'SpanBegin' pairs with exactly one end event,
+--   which repeats its context and name and adds the duration in
+--   milliseconds and, if the action ended with an exception, the error.
 data SpanTrace
-  = SpanBegin !SpanId !Text
-  | SpanEnd   !SpanId !Text !Double !(Maybe SpanError)
+  = SpanBegin !SpanContext !Text
+  | SpanEnd   !SpanContext !Text !Double !(Maybe SpanError)
   deriving (Show)
 
--- | Allocate a fresh span id. Unique within one run, not across restarts.
-newSpanId :: IO SpanId
-newSpanId = SpanId . fromIntegral . hashUnique <$> newUnique
+-- | A trace for span events, together with the span that the spans
+--   opened on it become children of.
+data SpanTracer m = SpanTracer !(Trace m SpanTrace) !(Maybe SpanContext)
 
--- | Run @action@ inside a span, forcing the result to NF. Lazy IO and
--- crash-on-force thunks are attributed to the span. An exception that
--- ends the action, synchronous or asynchronous, still produces a
--- 'SpanEnd' and is then rethrown unchanged.
+-- | Every span opened on the result is a root: the start of a tree of
+--   its own.
+rootSpans :: Trace m SpanTrace -> SpanTracer m
+rootSpans tr = SpanTracer tr Nothing
+
+-- | The span that spans opened on this 'SpanTracer' become children of;
+--   'Nothing' on 'rootSpans'. Inside 'withSpan' this is the action's own
+--   span, for tagging other data with it.
+currentSpan :: SpanTracer m -> Maybe SpanContext
+currentSpan (SpanTracer _ ctx) = ctx
+
+-- | Run an action inside a span. The action receives the 'SpanTracer' on
+-- which to open child spans.
+--
+-- An exception that ends the action, synchronous or asynchronous, still
+-- produces a 'SpanEnd' and is then rethrown unchanged.
+--
+-- The result is returned as the action produced it. Work that it left
+-- unevaluated happens after the span, and is neither timed by it nor
+-- attributed to it; see 'withSpanNF'.
 {-# inlinable withSpan #-}
 withSpan
   :: MonadUnliftIO m
-  => NFData a
-  => Trace m SpanTrace -> Text -> m a -> m a
-withSpan = withSpanCore forceNF
+  => SpanTracer m -> Text -> (SpanTracer m -> m a) -> m a
+withSpan = withSpanCore noForce
 
--- | 'withSpan' without the NF force. For result types that are not 'NFData'.
-{-# inlinable withSpanLazy #-}
-withSpanLazy
+-- | 'withSpan' for an action that opens no child spans.
+{-# inlinable withSpan_ #-}
+withSpan_
   :: MonadUnliftIO m
-  => Trace m SpanTrace -> Text -> m a -> m a
-withSpanLazy = withSpanCore noForce
+  => SpanTracer m -> Text -> m a -> m a
+withSpan_ spans name action = withSpanCore noForce spans name (const action)
+
+-- | 'withSpan', forcing the result to normal form inside the span. Lazy
+-- IO and crash-on-force thunks are then timed by the span and attributed
+-- to it. The cost is a full traversal of the result on every call.
+{-# inlinable withSpanNF #-}
+withSpanNF
+  :: MonadUnliftIO m
+  => NFData a
+  => SpanTracer m -> Text -> (SpanTracer m -> m a) -> m a
+withSpanNF = withSpanCore forceNF
+
+-- | 'withSpanNF' for an action that opens no child spans.
+{-# inlinable withSpanNF_ #-}
+withSpanNF_
+  :: MonadUnliftIO m
+  => NFData a
+  => SpanTracer m -> Text -> m a -> m a
+withSpanNF_ spans name action = withSpanCore forceNF spans name (const action)
 
 -- Internal
 forceNF :: NFData a => a -> IO ()
@@ -119,17 +229,17 @@ withSpanCore
   :: forall m a. ()
   => MonadUnliftIO m
   => (a -> IO ())
-  -> Trace m SpanTrace
+  -> SpanTracer m
   -> Text
+  -> (SpanTracer m -> m a)
   -> m a
-  -> m a
-withSpanCore forceVal tr name action =
+withSpanCore forceVal (SpanTracer tr parent) name action =
   withRunInIO $ \runInIO -> mask $ \restore -> do
-    spanId <- newSpanId
-    runInIO (traceWith tr (SpanBegin spanId name))
+    ctx <- newContext parent
+    runInIO (traceWith tr (SpanBegin ctx name))
     !time_start <- getMonotonicTimeNSec
     result <- try @SomeException $ restore $ do
-      a <- runInIO action
+      a <- runInIO (action (SpanTracer tr (Just ctx)))
       forceVal a
       pure a
     !time_end <- getMonotonicTimeNSec
@@ -138,8 +248,61 @@ withSpanCore forceVal tr name action =
       !ms = fromIntegral (time_end - time_start) / 1_000_000
       merr :: Maybe SpanError
       merr = either (Just . spanErrorFromException) (const Nothing) result
-    runInIO (traceWith tr (SpanEnd spanId name ms merr))
+    runInIO (traceWith tr (SpanEnd ctx name ms merr))
     either throwIO pure result
+
+newContext :: Maybe SpanContext -> IO SpanContext
+newContext parent = do
+  spanId <- newSpanId
+  pure $! case parent of
+    Nothing -> SpanContext
+      { scSpanId   = spanId
+      , scParentId = Nothing
+      , scTraceId  = spanId
+      , scDepth    = 0
+      }
+    Just p -> SpanContext
+      { scSpanId   = spanId
+      , scParentId = Just (scSpanId p)
+      , scTraceId  = scTraceId p
+      , scDepth    = scDepth p + 1
+      }
+
+-- The counter wraps after 2^40 spans. An id is then reused only against
+-- a span opened that many spans earlier.
+newSpanId :: IO SpanId
+newSpanId = do
+  n <- atomicModifyIORef' spanCounter (\c -> (c + 1, c))
+  pure $! SpanId (processNonce .|. (n .&. counterMask))
+
+counterMask :: Word64
+counterMask = (1 `shiftL` 40) - 1
+
+-- Starts at 1, so that no id is all zeros, which OpenTelemetry reserves
+-- for "no span".
+{-# NOINLINE spanCounter #-}
+spanCounter :: IORef Word64
+spanCounter = unsafePerformIO (newIORef 1)
+
+-- The high 24 bits of every id of this process. Taken from the clocks
+-- when the first span is opened: not random, but different from one
+-- start of the process to the next, which is all it is for.
+{-# NOINLINE processNonce #-}
+processNonce :: Word64
+processNonce = unsafePerformIO $ do
+  MkSystemTime seconds nanoseconds <- getSystemTime
+  monotonic <- getMonotonicTimeNSec
+  let wall :: Word64
+      wall = fromIntegral seconds * 1_000_000_000 + fromIntegral nanoseconds
+  pure $! mix64 (wall `xor` (monotonic `rotateL` 32)) .&. complement counterMask
+
+-- The finaliser of SplitMix64: every input bit affects every output bit,
+-- so the high bits kept above vary with the low bits of the clocks.
+mix64 :: Word64 -> Word64
+mix64 z0 = z2 `xor` (z2 `shiftR` 31)
+  where
+  z1 = (z0 `xor` (z0 `shiftR` 30)) * 0xbf58476d1ce4e5b9
+  z2 = (z1 `xor` (z1 `shiftR` 27)) * 0x94d049bb133111eb
 
 spanErrorFromException :: SomeException -> SpanError
 spanErrorFromException someExcept@(SomeException except) =
@@ -165,42 +328,55 @@ spanErrorFromException someExcept@(SomeException except) =
 -- Formatting
 instance LogFormatting SpanTrace where
   forMachine :: DetailLevel -> SpanTrace -> Object
-  forMachine _ (SpanBegin sid name) = mconcat
-    [ "event"   .= String "begin"
-    , "span_id" .= unSpanId sid
-    , "name"    .= name
-    ]
-  forMachine dtal (SpanEnd sid name ms merr) =
-    machineEnd dtal sid name ms merr
+  forMachine _ (SpanBegin ctx name) = mconcat $
+    "event" .= String "begin" : machineContext ctx name
+  forMachine dtal (SpanEnd ctx name ms merr) = mconcat $
+    "event" .= String "end" : machineContext ctx name ++ machineEnd dtal ms merr
 
   forHuman :: SpanTrace -> Text
-  forHuman (SpanBegin sid name) =
-    "Span begin [" <> showT (unSpanId sid) <> "] " <> name
-  forHuman (SpanEnd sid name ms merr) =
-    humanEnd sid name ms merr
+  forHuman (SpanBegin ctx name) =
+    humanContext "Span begin" ctx name
+  forHuman (SpanEnd ctx name ms merr) =
+    humanEnd ctx name ms merr
+
+-- The fields both events share. A root has no @parent_id@ key.
+machineContext :: SpanContext -> Text -> [Object]
+machineContext ctx name =
+  [ "span_id"  .= scSpanId ctx
+  , "trace_id" .= scTraceId ctx
+  , "depth"    .= scDepth ctx
+  , "name"     .= name
+  ] ++ maybe [] (\parent -> [ "parent_id" .= parent ]) (scParentId ctx)
 
 -- The exception's text can be long and can quote the data that made the
 -- action fail, so it is part of the error object only from 'DDetailed'
 -- on; below that the object carries the exception's type alone.
-machineEnd :: DetailLevel -> SpanId -> Text -> Double -> Maybe SpanError -> Object
-machineEnd dtal sid name ms merr = mconcat $
-  [ "event"       .= String "end"
-  , "span_id"     .= unSpanId sid
-  , "name"        .= name
-  , "duration_ms" .= ms
-  ] ++ maybe [] (\err -> [ "error" .= errorValue err ]) merr
+machineEnd :: DetailLevel -> Double -> Maybe SpanError -> [Object]
+machineEnd dtal ms merr =
+  "duration_ms" .= ms : maybe [] (\err -> [ "error" .= errorValue err ]) merr
   where
   errorValue :: SpanError -> Value
   errorValue err
     | dtal >= DDetailed = toJSON err
     | otherwise         = object [ "exception" .= seException err ]
 
-humanEnd :: SpanId -> Text -> Double -> Maybe SpanError -> Text
-humanEnd sid name ms merr = let 
+-- Indented by depth, so that the lines of one thread read as a tree.
+humanContext :: Text -> SpanContext -> Text -> Text
+humanContext label ctx name =
+  Text.replicate (2 * scDepth ctx) " "
+    <> label <> " [" <> spanIdHex (scSpanId ctx) <> "] " <> name
+
+humanEnd :: SpanContext -> Text -> Double -> Maybe SpanError -> Text
+humanEnd ctx name ms merr = let
   body :: Text
-  body = "Span end   [" <> showT (unSpanId sid) <> "] " <> name
-      <> " (" <> showT ms <> " ms)"
+  body = humanContext "Span end  " ctx name
+      <> " (" <> milliseconds ms <> " ms)"
   in maybe body (\err -> body <> " ERROR " <> seException err) merr
+
+-- Three decimals, never in exponent notation: a resolution of a
+-- microsecond.
+milliseconds :: Double -> Text
+milliseconds = TL.toStrict . TB.toLazyText . TB.formatRealFloat TB.Fixed (Just 3)
 
 -- MetaTrace
 instance MetaTrace SpanTrace where
@@ -215,10 +391,10 @@ instance MetaTrace SpanTrace where
 
   documentFor :: Namespace SpanTrace -> Maybe Text
   documentFor (Namespace _ ["Span", "Begin"]) = Just
-    "Start of a span: a span_id shared with the matching end event and the operation name."
+    "Start of a span: the operation name, a span_id shared with the matching end event, the trace_id shared by its whole tree, its depth in that tree and, unless it is a root, the parent_id of the span it was opened in."
   documentFor (Namespace _ ["Span", "End"]) = Just
-    "End of a span. Carries duration in ms and, if the span failed, an error object: the exception's type, and from detail level DDetailed on its message."
-  documentFor _ = 
+    "End of a span. Repeats the fields of the start event and carries duration in ms and, if the span failed, an error object: the exception's type, and from detail level DDetailed on its message."
+  documentFor _ =
     Nothing
 
   allNamespaces :: [Namespace SpanTrace]

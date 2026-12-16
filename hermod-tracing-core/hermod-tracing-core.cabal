@@ -141,8 +141,6 @@ test-suite hermod-tracing-core-test
                       , deepseq
                       , ekg-core
                       , generic-data
-                      , hermod-tracing-api:internal
-                      , hermod-tracing-api:public
                       , hostname
                       , process
                       , text
