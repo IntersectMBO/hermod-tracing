@@ -95,9 +95,6 @@ library public
 
   build-depends:        base >=4.12 && <5
                       , hermod-tracing-api:internal
-                      , aeson >= 2.1.0.0
-                      , deepseq
-                      , text
                       , unliftio
                       , unliftio-core
 

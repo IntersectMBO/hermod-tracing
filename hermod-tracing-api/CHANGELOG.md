@@ -1,5 +1,24 @@
 # Revision history for hermod-tracing-api
 
+## NEXT
+
+* New `:internal` module `Hermod.Tracing.Span`, re-exported from
+  `Hermod.Tracing.API`: begin/end span tracing. `withSpan` brackets an action
+  and emits a `SpanBegin` and one `SpanEnd` that share a `SpanId`; the end
+  event carries the duration and, if the action ended with an exception, a
+  `SpanError`. `withSpan` forces the result to normal form inside the span,
+  `withSpanLazy` does not.
+  * The pairing holds where the events are emitted: asynchronous exceptions
+    are masked around both emissions, as in `bracket`. Downstream, begin and
+    end are separate namespaces (`Span.Begin`, `Span.End`), so a severity
+    filter, a frequency limiter or a backend selection can still drop one
+    without the other.
+  * An exception that ends the action is rethrown unchanged, so `timeout`,
+    `cancel` and `link` keep working through a span.
+  * `SpanError` names the exception's type, prefixed with `async:` for an
+    asynchronous one (`async:ThreadKilled`). The exception's message is part
+    of the machine representation from detail level `DDetailed` on.
+
 ## 1.1.0 -- October 2026
 
 Everything a *library* needs to depend on `hermod-tracing-api` instead of
@@ -53,13 +72,6 @@ whose effect no longer runs over a squelching trace (below).
   dictionary away where the trace is built; `natTrace` is written so that its
   `INLINE` also fires for point-free uses such as `natTrace lift`.
 * Haddock: removed the stale mention of `ForwarderAddr`.
-* New `:public` module `Hermod.Tracing.Span`: begin/end span tracing with
-  uniform shape on all exit paths. `withSpan` / `withSpanLazy` /
-  `withSpanAndMetric` / `withSpanAndMetricLazy` bracket an action; every
-  `SpanBegin` is matched by a single end event (`SpanEnd` or
-  `SpanEndWithMetric`) whose `Maybe SpanError` field encodes success,
-  sync exception, or async exception, so downstream never has to pair
-  up orphans.
 
 ## 1.0.0 -- July 2026
 

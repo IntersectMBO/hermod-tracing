@@ -125,15 +125,33 @@ unitTests = testGroup "hermod-tracing-core-unit-tests"
     , testCase "testSpanAsyncFromOtherThread" $ do
         ok <- testSpanAsyncFromOtherThread
         assertBool "testSpanAsyncFromOtherThread" ok
+    , testCase "testSpanAsyncRethrowsOriginal" $ do
+        ok <- testSpanAsyncRethrowsOriginal
+        assertBool "testSpanAsyncRethrowsOriginal" ok
     , testCase "testSpanNested" $ do
         ok <- testSpanNested
         assertBool "testSpanNested" ok
+    , testCase "testSpanNestedKill" $ do
+        ok <- testSpanNestedKill
+        assertBool "testSpanNestedKill" ok
+    , testCase "testSpanTimeout" $ do
+        ok <- testSpanTimeout
+        assertBool "testSpanTimeout" ok
+    , testCase "testSpanCancelLinked" $ do
+        ok <- testSpanCancelLinked
+        assertBool "testSpanCancelLinked" ok
+    , testCase "testSpanMasking" $ do
+        ok <- testSpanMasking
+        assertBool "testSpanMasking" ok
     , testCase "testSpanForceCatchesLazyCrash" $ do
         ok <- testSpanForceCatchesLazyCrash
         assertBool "testSpanForceCatchesLazyCrash" ok
     , testCase "testSpanLazyLetsCrashEscape" $ do
         ok <- testSpanLazyLetsCrashEscape
         assertBool "testSpanLazyLetsCrashEscape" ok
+    , testCase "testSpanErrorMessageByDetail" $ do
+        ok <- testSpanErrorMessageByDetail
+        assertBool "testSpanErrorMessageByDetail" ok
     ]
 
 localTests :: TestTree
