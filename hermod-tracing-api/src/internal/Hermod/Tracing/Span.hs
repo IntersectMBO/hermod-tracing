@@ -27,15 +27,65 @@
 -- >   ...
 -- >   sync (rootSpans tr)
 --
--- The context travels with the 'SpanTracer' value and with nothing else:
--- there is no span that is current for a thread. So a span opened in a
--- forked thread is a child of whatever 'SpanTracer' was passed to that
--- thread, and a child that keeps running there can end after its parent
--- has. Consumers have to accept the parent's end event before the
--- child's.
---
 -- Every event carries the span's whole 'SpanContext', the end event
 -- included, so a tree can be rebuilt from end events alone.
+--
+-- === Threads
+--
+-- The context travels with the 'SpanTracer' value and with nothing else:
+-- there is no span that is current for a thread, and no mutable state to
+-- set or restore. Which thread opens a span does not matter, only which
+-- 'SpanTracer' it is opened on. A forked thread's spans attach wherever
+-- the handle passed to it points:
+--
+-- > withSpan spans "request" $ \inRequest -> do
+-- >   _ <- forkIO $ withSpan_ inRequest "background-write" writeIt  -- child of "request"
+-- >   _ <- forkIO $ withSpan_ spans     "cleanup"          cleanUp  -- sibling of "request"
+-- >   ...
+--
+-- Pass 'rootSpans' to start a new tree instead. Threads given the same
+-- handle open sibling spans, each with its own 'SpanId'.
+--
+-- A span measures and reports; it does not supervise the threads started
+-- inside it:
+--
+-- * A parent does not wait for its children. If the action returns while
+--   a forked child is still running, the parent's end event comes first.
+--   Consumers have to accept a parent's end event before its child's.
+--
+-- * Exceptions do not cross threads. A child that fails in its own thread
+--   records the error in its own end event; the parent ends with success.
+--   A parent whose thread is killed ends with @async:ThreadKilled@, while
+--   a child started with @forkIO@ keeps running.
+--
+-- * A captured handle does not expire. A long-lived worker given
+--   @inRequest@ opens children of @request@ long after it has ended. Give
+--   such workers 'rootSpans', or the handle of a span that lives as long
+--   as they do.
+--
+-- For a parent that covers its children's lifetimes and failures, fork
+-- them with the structured combinators of @async@ (@concurrently_@,
+-- @withAsync@, @race@, @mapConcurrently@) inside the parent span:
+--
+-- > withSpan spans "sync" $ \inSync ->
+-- >   concurrently_
+-- >     (withSpan_ inSync "fetch-headers" fetchHeaders)
+-- >     (withSpan_ inSync "fetch-bodies"  fetchBodies)
+--
+-- @concurrently_@ returns once both children have, and if one fails it
+-- cancels the other and rethrows in the parent's thread. So both children
+-- end before the parent, the parent's end event records the failure, and
+-- cancelling the parent cancels the children. This works because a span
+-- rethrows an asynchronous exception unchanged, so @async@ still
+-- recognises its own cancellation.
+--
+-- Span ids come from one counter, updated atomically, so concurrent
+-- threads never share one. Events from different threads interleave in
+-- the output: rebuild the tree from @span_id@ and @parent_span_id@, not
+-- from the order of the events. The mask 'withSpan' sets applies only to
+-- its own thread; the action runs with the caller's masking state, which
+-- threads it forks inherit as usual. 'currentSpan' gives the context, for
+-- example to pass the @trace_id@ on to another process.
 --
 -- === Guarantees
 --
