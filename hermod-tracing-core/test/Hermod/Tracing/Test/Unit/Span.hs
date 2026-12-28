@@ -396,7 +396,7 @@ testSpanIds = do
       && length (nub (map processBits ids)) == 1
       && all (isHex16 . toJSON) ids
 
--- What a consumer sees: ids as strings, @parent_id@ only on a child, and
+-- What a consumer sees: ids as strings, @parent_span_id@ only on a child, and
 -- the end event repeating the begin event's fields. The human form is
 -- indented by depth and gives the duration without an exponent.
 testSpanRepresentation :: IO Bool
@@ -419,16 +419,16 @@ testSpanRepresentation = do
           && field outerBegin "trace_id" == Just rootId
           && field outerBegin "depth" == Just (Number 0)
           && field outerBegin "name" == Just (String "outer")
-          && field outerBegin "parent_id" == Nothing
+          && field outerBegin "parent_span_id" == Nothing
           && field innerBegin "span_id" == Just (toJSON (scSpanId inner))
-          && field innerBegin "parent_id" == Just rootId
+          && field innerBegin "parent_span_id" == Just rootId
           && field innerBegin "trace_id" == Just rootId
           && field innerBegin "depth" == Just (Number 1)
           && field innerEnd "event" == Just (String "end")
           && all (\key -> field innerEnd key == field innerBegin key)
-                 ("parent_id" : contextKeys)
+                 ("parent_span_id" : contextKeys)
           && all (\key -> field outerEnd key == field outerBegin key)
-                 ("parent_id" : contextKeys)
+                 ("parent_span_id" : contextKeys)
           && (case field innerEnd "duration_ms" of
                 Just (Number _) -> True
                 _               -> False)
@@ -461,9 +461,9 @@ testSpanThroughHermodTracer = do
           && all ((== Info) . tmsgSev) tms
           && map (`field` "name") tms
                == map (Just . String) ["outer", "inner", "inner", "outer"]
-          && field outerBegin "parent_id" == Nothing
-          && field innerBegin "parent_id" == field outerBegin "span_id"
-          && field innerEnd "parent_id" == field outerEnd "span_id"
+          && field outerBegin "parent_span_id" == Nothing
+          && field innerBegin "parent_span_id" == field outerBegin "span_id"
+          && field innerEnd "parent_span_id" == field outerEnd "span_id"
           && all (\tm -> field tm "trace_id" == field outerBegin "span_id") tms
     _ -> False
   where

@@ -339,14 +339,14 @@ instance LogFormatting SpanTrace where
   forHuman (SpanEnd ctx name ms merr) =
     humanEnd ctx name ms merr
 
--- The fields both events share. A root has no @parent_id@ key.
+-- The fields both events share. A root has no @parent_span_id@ key.
 machineContext :: SpanContext -> Text -> [Object]
 machineContext ctx name =
   [ "span_id"  .= scSpanId ctx
   , "trace_id" .= scTraceId ctx
   , "depth"    .= scDepth ctx
   , "name"     .= name
-  ] ++ maybe [] (\parent -> [ "parent_id" .= parent ]) (scParentId ctx)
+  ] ++ maybe [] (\parent -> [ "parent_span_id" .= parent ]) (scParentId ctx)
 
 -- The exception's text can be long and can quote the data that made the
 -- action fail, so it is part of the error object only from 'DDetailed'
@@ -391,7 +391,7 @@ instance MetaTrace SpanTrace where
 
   documentFor :: Namespace SpanTrace -> Maybe Text
   documentFor (Namespace _ ["Span", "Begin"]) = Just
-    "Start of a span: the operation name, a span_id shared with the matching end event, the trace_id shared by its whole tree, its depth in that tree and, unless it is a root, the parent_id of the span it was opened in."
+    "Start of a span: the operation name, a span_id shared with the matching end event, the trace_id shared by its whole tree, its depth in that tree and, unless it is a root, the parent_span_id of the span it was opened in."
   documentFor (Namespace _ ["Span", "End"]) = Just
     "End of a span. Repeats the fields of the start event and carries duration in ms and, if the span failed, an error object: the exception's type, and from detail level DDetailed on its message."
   documentFor _ =

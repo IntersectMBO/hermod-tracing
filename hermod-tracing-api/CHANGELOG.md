@@ -17,7 +17,7 @@
   * Every event carries a `SpanContext`: the span's id, its parent's id, the
     id of the root of its tree and its depth. The end event repeats it, so a
     tree can be rebuilt from end events alone. In the machine representation
-    these are `span_id`, `parent_id` (absent for a root), `trace_id` and
+    these are `span_id`, `parent_span_id` (absent for a root), `trace_id` and
     `depth`.
   * A `SpanId` is unique within a process and, on one host, across restarts:
     24 bits are drawn once per process, 40 bits count its spans. It is
