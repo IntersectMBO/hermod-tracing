@@ -1,5 +1,32 @@
 # Revision history for trace-dispatcher
 
+## 2.13.4 -- November 2026
+
+* The Prometheus TCP server releases a connection's per-host and global
+  slot even when closing the socket is interrupted by an asynchronous
+  exception, such as a late `TimeoutThread` from the inactivity timeout.
+  Before, each such interruption leaked one slot, and a host that
+  leaked `runConnLimitPerHost` slots was refused until restart.
+  Fixes IntersectMBO/hermod-tracing#28.
+  Thanks to [@chadaibbhot-git](https://github.com/chadaibbhot-git) for the
+  report and the fix (IntersectMBO/hermod-tracing#29).
+
+## 2.13.3 -- November 2026
+
+* `Cardano.Logging.Tracer.Standard.stdoutThread` catches all IO
+  exceptions, and reports to stderr. If the exception condition is
+  removed from the environment, the stdoutThread will resume normal
+  operations. Fixes IntersectMBO/hermod-tracing#22.
+* A configured tracer builds its per-namespace tracers once per
+  configuration, not once per traced message.
+* The configuration stages are specialised to the tracer's monad, so a
+  traced message no longer goes through class dictionaries.
+* A message's namespace is looked up in a per-namespace configuration
+  without allocating, comparing its inner names before its prefix.
+* `Trace`'s `(<>)` runs both sides one after the other in a single effect
+  instead of `contra-tracer`'s arrow fan-out, and returns the other side
+  unchanged if one side squelches.
+
 ## 2.13.2 -- October 2026
 
 * Support parsing Node legacy config inlined into `HermodTracing` object.

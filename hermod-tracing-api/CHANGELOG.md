@@ -2,6 +2,10 @@
 
 ## NEXT
 
+* `Trace`'s `(<>)` runs both sides one after the other in a single effect
+  instead of `contra-tracer`'s arrow fan-out, and returns the other side
+  unchanged if one side squelches. Same semantics (order of effects,
+  squelching exactly when both sides do), much cheaper per message.
 * New `:internal` module `Hermod.Tracing.Span`, re-exported from
   `Hermod.Tracing.API`: begin/end span tracing, with nesting. `withSpan`
   brackets an action and emits a `SpanBegin` and one `SpanEnd`; the end event

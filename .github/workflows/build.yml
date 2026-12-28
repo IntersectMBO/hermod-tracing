@@ -28,15 +28,9 @@ jobs:
 
     env:
       # Modify this value to "invalidate" all cabal caches.
-      CABAL_CACHE_VERSION: "2026-09-18"
+      CABAL_CACHE_VERSION: "2026-11-02"
 
     steps:
-
-    - name: "Install System Dependencies via pacman (msys2)"
-      if: runner.os == 'Windows'
-      shell: 'C:/msys64/usr/bin/bash.exe -e {0}'
-      run: |
-        /usr/bin/pacman -S --noconfirm mingw-w64-x86_64-pkg-config base-devel autoconf-wrapper autoconf automake libtool make
 
     - name: Install Haskell
       uses: input-output-hk/actions/haskell@dbb6ea6d50ffc37a2d481fd8047aff028bac3223 # as in cardano-node
@@ -52,6 +46,14 @@ jobs:
       run: |
         $env:PATH=("C:\msys64\mingw64\bin;{0}" -f $env:PATH)
         echo "PATH=$env:PATH" >> $env:GITHUB_ENV
+
+    # One build plan for libraries, tests and benchmarks: benchmarks get build
+    # coverage, and the test steps below reuse the build instead of
+    # reconfiguring the packages.
+    - name: Enable tests and benchmarks
+      shell: bash
+      run: |
+        printf 'tests: True\nbenchmarks: True\n' > cabal.project.local
 
     - name: Update Hackage and CHaP
       run: cabal update
@@ -80,7 +82,7 @@ jobs:
         path: ${{ steps.setup-haskell.outputs.cabal-store }}
         key: ${{ steps.cache-dependencies.outputs.cache-primary-key }}
 
-    - name: Build all packages
+    - name: Build all packages, tests and benchmarks
       run: cabal build all -j
 
     - name: hermod-tracing-api [test]
@@ -88,6 +90,9 @@ jobs:
 
     - name: hermod-tracing-core [test]
       run: cabal test hermod-tracing-core --test-show-details=direct
+
+    - name: hermod-tracing-prometheus [test]
+      run: cabal test hermod-tracing-prometheus --test-show-details=direct
 
     - name: hermod-trace-resources [test]
       run: cabal test hermod-trace-resources --test-show-details=direct
