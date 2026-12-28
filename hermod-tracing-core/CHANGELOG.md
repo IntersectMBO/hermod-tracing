@@ -13,6 +13,9 @@
   traced message no longer goes through class dictionaries.
 * A message's namespace is looked up in a per-namespace configuration
   without allocating, comparing its inner names before its prefix.
+* `Hermod.Tracing` re-exports `Hermod.Tracing.Span` from `hermod-tracing-api`:
+  begin/end span tracing with nesting (`withSpan`, `rootSpans`, `SpanTrace`,
+  …). The names are the same entities as in `Hermod.Tracing.API`.
 
 ## 1.1.0 -- October 2026
 

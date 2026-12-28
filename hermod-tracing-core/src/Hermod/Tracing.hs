@@ -19,7 +19,8 @@
 -- This module and "Hermod.Tracing.API" (from @hermod-tracing-api@) export the
 -- /same/ entities for the types, 'traceWith', 'routingTrace',
 -- 'filterTraceMaybe', the constructors of "Hermod.Tracing.Trace.Construct"
--- ('mkTrace', 'nullTrace', 'natTrace', 'premapM', …) and the @showT@ helpers,
+-- ('mkTrace', 'nullTrace', 'natTrace', 'premapM', …), the span tracing of
+-- "Hermod.Tracing.Span" ('withSpan', 'rootSpans', …) and the @showT@ helpers,
 -- so importing both unqualified is unambiguous for those.  Five names are
 -- /different/ entities: 'contramapM', 'contramapMCond', 'foldTraceM',
 -- 'foldCondTraceM' and 'filterTrace' work on the full message envelope
@@ -42,6 +43,7 @@ module Hermod.Tracing (
 import           Hermod.Tracing.Types as X
 import           Hermod.Tracing.Trace as X
 import           Hermod.Tracing.Trace.Construct as X
+import           Hermod.Tracing.Span as X
 import           Data.Functor.Contravariant as X (Contravariant (..), (>$<))
 
 -- Backend constructors

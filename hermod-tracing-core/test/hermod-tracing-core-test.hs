@@ -27,6 +27,7 @@ import           Hermod.Tracing.Test.Unit.FrequencyLimiting
 import           Hermod.Tracing.Test.Unit.Hostname
 import           Hermod.Tracing.Test.Unit.Reconfiguration
 import           Hermod.Tracing.Test.Unit.Routing
+import           Hermod.Tracing.Test.Unit.Span
 import           Hermod.Tracing.Test.Unit.StdoutTracer
 import           Hermod.Tracing.Test.Unit.Trivial
 
@@ -118,6 +119,60 @@ unitTests = testGroup "hermod-tracing-core-unit-tests"
     , testCase "testLimiting" $ do
         _res <- testLimiting
         assertBool "testLimiting" True -- currently not verified
+    , testCase "testSpanHappy" $ do
+        ok <- testSpanHappy
+        assertBool "testSpanHappy" ok
+    , testCase "testSpanSyncException" $ do
+        ok <- testSpanSyncException
+        assertBool "testSpanSyncException" ok
+    , testCase "testSpanAsyncFromOtherThread" $ do
+        ok <- testSpanAsyncFromOtherThread
+        assertBool "testSpanAsyncFromOtherThread" ok
+    , testCase "testSpanAsyncRethrowsOriginal" $ do
+        ok <- testSpanAsyncRethrowsOriginal
+        assertBool "testSpanAsyncRethrowsOriginal" ok
+    , testCase "testSpanNested" $ do
+        ok <- testSpanNested
+        assertBool "testSpanNested" ok
+    , testCase "testSpanNestedKill" $ do
+        ok <- testSpanNestedKill
+        assertBool "testSpanNestedKill" ok
+    , testCase "testSpanTimeout" $ do
+        ok <- testSpanTimeout
+        assertBool "testSpanTimeout" ok
+    , testCase "testSpanCancelLinked" $ do
+        ok <- testSpanCancelLinked
+        assertBool "testSpanCancelLinked" ok
+    , testCase "testSpanMasking" $ do
+        ok <- testSpanMasking
+        assertBool "testSpanMasking" ok
+    , testCase "testSpanForceCatchesLazyCrash" $ do
+        ok <- testSpanForceCatchesLazyCrash
+        assertBool "testSpanForceCatchesLazyCrash" ok
+    , testCase "testSpanLazyLetsCrashEscape" $ do
+        ok <- testSpanLazyLetsCrashEscape
+        assertBool "testSpanLazyLetsCrashEscape" ok
+    , testCase "testSpanErrorMessageByDetail" $ do
+        ok <- testSpanErrorMessageByDetail
+        assertBool "testSpanErrorMessageByDetail" ok
+    , testCase "testSpanContext" $ do
+        ok <- testSpanContext
+        assertBool "testSpanContext" ok
+    , testCase "testSpanChildInOtherThread" $ do
+        ok <- testSpanChildInOtherThread
+        assertBool "testSpanChildInOtherThread" ok
+    , testCase "testSpanCurrentSpan" $ do
+        ok <- testSpanCurrentSpan
+        assertBool "testSpanCurrentSpan" ok
+    , testCase "testSpanIds" $ do
+        ok <- testSpanIds
+        assertBool "testSpanIds" ok
+    , testCase "testSpanRepresentation" $ do
+        ok <- testSpanRepresentation
+        assertBool "testSpanRepresentation" ok
+    , testCase "testSpanThroughHermodTracer" $ do
+        ok <- testSpanThroughHermodTracer
+        assertBool "testSpanThroughHermodTracer" ok
     , testCase "testStdoutTracerHiraganaSurvives" $ do
         ok <- testStdoutTracerHiraganaSurvives
         assertBool "testStdoutTracerHiraganaSurvives" ok

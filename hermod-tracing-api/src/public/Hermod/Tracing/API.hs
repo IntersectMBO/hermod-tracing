@@ -17,6 +17,11 @@
 --   test helpers 'debugTrace' \/ 'stdoutTrace'.  The bridges to APIs that
 --   still take a @contra-tracer@ @Tracer@ live in "Hermod.Tracing.API.ContraTracer".
 --
+-- * __Trace spans__: 'withSpan' brackets an action with a begin and an end
+--   event on a @'Trace' m 'SpanTrace'@; the 'SpanTracer' it hands to the
+--   action makes the spans opened there its children.  Start from
+--   'rootSpans'.
+--
 -- === For tracer authors
 --
 -- @
@@ -84,6 +89,7 @@ import           Hermod.Tracing.Trace.Combinators as Export (traceWith, routingT
 import           Hermod.Tracing.Trace as Export (filterTraceMaybe)
 import           Hermod.Tracing.Trace.Construct as Export (mkTrace, nullTrace, natTrace, premapM, debugTrace, stdoutTrace)
 import           Hermod.Tracing.Types.ShowT as Export (showT, showTHex, showTReal)
+import           Hermod.Tracing.Span as Export (SpanId (..), SpanContext (..), SpanTrace (..), SpanError (..), SpanTracer, rootSpans, currentSpan, withSpan, withSpan_, withSpanNF, withSpanNF_)
 import           Data.Functor.Contravariant as Export (Contravariant (..), (>$<))
 
 import           qualified Hermod.Tracing.Trace.Combinators as Internal (foldTraceM, foldCondTraceM)

@@ -6,6 +6,39 @@
   instead of `contra-tracer`'s arrow fan-out, and returns the other side
   unchanged if one side squelches. Same semantics (order of effects,
   squelching exactly when both sides do), much cheaper per message.
+* New `:internal` module `Hermod.Tracing.Span`, re-exported from
+  `Hermod.Tracing.API`: begin/end span tracing, with nesting. `withSpan`
+  brackets an action and emits a `SpanBegin` and one `SpanEnd`; the end event
+  carries the duration and, if the action ended with an exception, a
+  `SpanError`.
+  * Spans form trees. A span is opened on a `SpanTracer`: on `rootSpans tr`
+    it is a root, and `withSpan` hands its action a `SpanTracer` on which
+    spans become children of the one just opened. The context travels with
+    that value only, never with the thread, so passing it to a forked thread
+    is what makes the spans there children. `withSpan_` is `withSpan` for an
+    action that opens no child spans; `currentSpan` gives the span an action
+    runs in.
+  * Every event carries a `SpanContext`: the span's id, its parent's id, the
+    id of the root of its tree and its depth. The end event repeats it, so a
+    tree can be rebuilt from end events alone. In the machine representation
+    these are `span_id`, `parent_span_id` (absent for a root), `trace_id` and
+    `depth`.
+  * A `SpanId` is unique within a process and, on one host, across restarts:
+    24 bits are drawn once per process, 40 bits count its spans. It is
+    rendered as sixteen hexadecimal digits, a JSON string.
+  * `withSpan` returns the result as the action produced it. `withSpanNF` /
+    `withSpanNF_` force it to normal form inside the span, so that work left
+    in a lazy result is timed by the span and attributed to it.
+  * The pairing holds where the events are emitted: asynchronous exceptions
+    are masked around both emissions, as in `bracket`. Downstream, begin and
+    end are separate namespaces (`Span.Begin`, `Span.End`), so a severity
+    filter, a frequency limiter or a backend selection can still drop one
+    without the other.
+  * An exception that ends the action is rethrown unchanged, so `timeout`,
+    `cancel` and `link` keep working through a span.
+  * `SpanError` names the exception's type, prefixed with `async:` for an
+    asynchronous one (`async:ThreadKilled`). The exception's message is part
+    of the machine representation from detail level `DDetailed` on.
 
 ## 1.1.0 -- October 2026
 
